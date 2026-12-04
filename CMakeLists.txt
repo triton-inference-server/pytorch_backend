@@ -112,9 +112,12 @@ if(LINUX)
   if(${DISTRO_ID_LIKE} MATCHES "rhel|centos")
     set(RHEL_BUILD ON)
     set(LIB_DIR "lib64")
-    set(PY_INSTALL_PATH "/opt/_internal/cpython-3.12.13/lib/python3.12/site-packages")
+    # The manylinux PyTorch images select their interpreter through
+    # /opt/python/v (PYTHON_BIN_PATH=/opt/python/v/bin/python3.X), which
+    # links to /opt/_internal/cpython-<full version>. docker cp -L follows it.
+    set(PY_INSTALL_PATH "/opt/python/v/lib/python${TRITON_PYTORCH_PYTHON_VERSION}/site-packages")
     if(${CMAKE_SYSTEM_PROCESSOR} MATCHES "x86_64")
-      set(LIBTORCH_LIBS_PATH "/opt/_internal/cpython-3.12.13/lib")
+      set(LIBTORCH_LIBS_PATH "/opt/python/v/lib")
     endif(${CMAKE_SYSTEM_PROCESSOR} MATCHES "x86_64")
   endif(${DISTRO_ID_LIKE} MATCHES "rhel|centos")
 endif(LINUX)
