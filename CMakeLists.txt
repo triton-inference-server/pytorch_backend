@@ -96,18 +96,28 @@ endif()
 # Python.h needed by torch headers.
 find_package(Python3 REQUIRED COMPONENTS Interpreter Development.Module)
 
+# Python version of the PyTorch docker image, used to locate the torch
+# package inside it. Defaults to the build host's Python, which matches when
+# both come from the same Ubuntu release.
+set(TRITON_PYTORCH_PYTHON_VERSION
+    "${Python3_VERSION_MAJOR}.${Python3_VERSION_MINOR}"
+    CACHE STRING "Python major.minor version of TRITON_PYTORCH_DOCKER_IMAGE.")
+
 set(RHEL_BUILD OFF)
 set(LIB_DIR "lib")
 set(LIBTORCH_LIBS_PATH "/usr/local/lib")
-set(PY_INSTALL_PATH "/usr/local/lib/python3.12/dist-packages")
+set(PY_INSTALL_PATH "/usr/local/lib/python${TRITON_PYTORCH_PYTHON_VERSION}/dist-packages")
 if(LINUX)
   file(STRINGS "/etc/os-release" DISTRO_ID_LIKE REGEX "ID_LIKE")
   if(${DISTRO_ID_LIKE} MATCHES "rhel|centos")
     set(RHEL_BUILD ON)
     set(LIB_DIR "lib64")
-    set(PY_INSTALL_PATH "/opt/_internal/cpython-3.12.13/lib/python3.12/site-packages")
+    # The manylinux PyTorch images select their interpreter through
+    # /opt/python/v (PYTHON_BIN_PATH=/opt/python/v/bin/python3.X), which
+    # links to /opt/_internal/cpython-<full version>. docker cp -L follows it.
+    set(PY_INSTALL_PATH "/opt/python/v/lib/python${TRITON_PYTORCH_PYTHON_VERSION}/site-packages")
     if(${CMAKE_SYSTEM_PROCESSOR} MATCHES "x86_64")
-      set(LIBTORCH_LIBS_PATH "/opt/_internal/cpython-3.12.13/lib")
+      set(LIBTORCH_LIBS_PATH "/opt/python/v/lib")
     endif(${CMAKE_SYSTEM_PROCESSOR} MATCHES "x86_64")
   endif(${DISTRO_ID_LIKE} MATCHES "rhel|centos")
 endif(LINUX)
@@ -131,6 +141,7 @@ message(TRACE "TRITON_PYTORCH_DOCKER_BUILD: ${TRITON_PYTORCH_DOCKER_BUILD}")
 message(TRACE "RHEL_BUILD: ${RHEL_BUILD}")
 message(TRACE "LIB_DIR: ${LIB_DIR}")
 message(TRACE "LIBTORCH_LIBS_PATH: ${LIBTORCH_LIBS_PATH}")
+message(TRACE "TRITON_PYTORCH_PYTHON_VERSION: ${TRITON_PYTORCH_PYTHON_VERSION}")
 message(TRACE "PY_INSTALL_PATH: ${PY_INSTALL_PATH}")
 
 #

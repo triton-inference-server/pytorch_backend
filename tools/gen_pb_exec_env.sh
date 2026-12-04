@@ -1,5 +1,5 @@
 #!/bin/bash
-# Copyright 2023-2025, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# Copyright 2023-2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 #
 # Redistribution and use in source and binary forms, with or without
 # modification, are permitted provided that the following conditions
@@ -25,6 +25,11 @@
 # (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 # OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
+# The environment's Python must match the Python the image's Python backend
+# stub is built for (3.14 on Ubuntu 26.04), so read it from python3 before
+# conda puts its own interpreter on the PATH.
+PYTHON_VERSION=${PYTHON_VERSION:-$(python3 -c 'import sys; print("{}.{}".format(*sys.version_info[:2]))')}
+
 # install conda
 rm -rf ./miniconda
 wget https://repo.anaconda.com/miniconda/Miniconda3-py312_25.7.0-2-Linux-x86_64.sh
@@ -34,7 +39,7 @@ eval "$(./miniconda/bin/conda shell.bash hook)"
 # create conda environment
 conda tos accept --override-channels --channel https://repo.anaconda.com/pkgs/main
 conda tos accept --override-channels --channel https://repo.anaconda.com/pkgs/r
-conda create -n pt python=3.12 -y
+conda create -n pt python=${PYTHON_VERSION} -y
 conda activate pt
 conda install -c conda-forge conda-pack -y
 conda install pip
