@@ -1,4 +1,4 @@
-// Copyright 2025-2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+// Copyright 2025-2027, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 //
 // Redistribution and use in source and binary forms, with or without
 // modification, are permitted provided that the following conditions
@@ -66,6 +66,7 @@ class ModelState : public triton::backend::BackendModel {
   torch::Device device_{torch::kCPU};
   int32_t device_count_{0};
   bool cache_cleaning_enabled_{false};
+  bool cuda_graphs_enabled_{false};
   bool cudnn_enabled_{true};
   bool inference_mode_enabled_{true};
   bool is_dictionary_input_{false};
@@ -96,6 +97,8 @@ class ModelState : public triton::backend::BackendModel {
   void CacheCleaningEnabled(bool value);
 
   [[nodiscard]] static ModelState* Create(TRITONBACKEND_Model* triton_model);
+
+  [[nodiscard]] bool CudaGraphsEnabled() const;
 
   [[nodiscard]] bool CudnnEnabled() const;
 
