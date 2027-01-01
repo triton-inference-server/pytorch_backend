@@ -1,4 +1,4 @@
-// Copyright 2025-2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+// Copyright 2025-2027, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 //
 // Redistribution and use in source and binary forms, with or without
 // modification, are permitted provided that the following conditions
@@ -226,6 +226,12 @@ ModelState::Create(TRITONBACKEND_Model* triton_model)
   aoti_model->ParseParameters();
 
   return aoti_model;
+}
+
+bool
+ModelState::CudaGraphsEnabled() const
+{
+  return cuda_graphs_enabled_;
 }
 
 bool
@@ -560,6 +566,31 @@ ModelState::OutputMap()
 void
 ModelState::ParseParameters()
 {
+  bool cuda_graph_spec_present{false};
+  TritonJsonValue optimization;
+  if (ModelConfig().Find("optimization", &optimization)) {
+    TritonJsonValue cuda;
+    if (optimization.Find("cuda", &cuda)) {
+      TritonJsonValue graphs;
+      if (cuda.Find("graphs", &graphs)) {
+        if (auto err = cuda.MemberAsBool("graphs", &cuda_graphs_enabled_)) {
+          DEBUG_TRACE_ERROR(
+              "{ model: \"" << Name() << "\", error: \""
+                            << TRITONSERVER_ErrorMessage(err) << "\" }");
+          THROW_TRITON_EXCEPTION(
+              err, "Failed to parse 'optimization.cuda.graphs' for model \""
+                       << Name() << "\": " << TRITONSERVER_ErrorMessage(err)
+                       << ".");
+        }
+      }
+
+      TritonJsonValue graph_spec;
+      if (cuda.Find("graph_spec", &graph_spec)) {
+        cuda_graph_spec_present = graph_spec.ArraySize() > 0;
+      }
+    }
+  }
+
   TritonJsonValue parameters;
   if (ModelConfig().Find("parameters", &parameters)) {
     bool disable_optimized_execution{false};
@@ -730,6 +761,8 @@ ModelState::ParseParameters()
         << (disable_optimized_execution ? "true" : "false")
         << ", cache_cleaning_enabled_: "
         << (cache_cleaning_enabled_ ? "true" : "false")
+        << ", cuda_graphs_enabled_: "
+        << (cuda_graphs_enabled_ ? "true" : "false")
         << ", inference_mode_enabled_: "
         << (inference_mode_enabled_ ? "true" : "false") << ", cudnn_enabled_: "
         << (cudnn_enabled_ ? "true" : "false") << ", weight_sharing_enabled_: "
@@ -745,6 +778,26 @@ ModelState::ParseParameters()
           "Inter op thread count is set to " << inter_op_thread_count
                                              << " for model instance "
                                              << "\"" << Name() << "\".");
+    }
+  }
+
+  if (cuda_graph_spec_present) {
+    TRITON_LOG_WARN(
+        "Ignoring optimization.cuda.graph_spec for model \""
+        << Name()
+        << "\": explicit CUDA graph specifications are not supported by the "
+           "torch_aoti backend; graphs are captured lazily per input layout.");
+  }
+
+  if (cuda_graphs_enabled_) {
+    TRITON_LOG_INFO("CUDA graphs are enabled for model \"" << Name() << "\".");
+    if (weight_sharing_enabled_) {
+      TRITON_LOG_WARN(
+          "ENABLE_WEIGHT_SHARING and CUDA graphs are both enabled for model \""
+          << Name()
+          << "\". Instances on the same GPU share an AOT Inductor model "
+             "loader and its CUDA graph manager, so graph replays are "
+             "serialized across those instances.");
     }
   }
 }

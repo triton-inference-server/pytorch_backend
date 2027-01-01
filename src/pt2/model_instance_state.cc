@@ -1,4 +1,4 @@
-// Copyright 2025-2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+// Copyright 2025-2027, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 //
 // Redistribution and use in source and binary forms, with or without
 // modification, are permitted provided that the following conditions
@@ -45,6 +45,34 @@ namespace triton::backend::pytorch::pt2 {
 using TritonModelState = triton::backend::pytorch::pt2::ModelState;
 using TritonJsonValue = triton::common::TritonJson::Value;
 using TritonNamingConvention = triton::backend::pytorch::NamingConvention;
+
+namespace {
+template <typename Loader>
+concept HasRunWithLazyCudaGraphs = requires(
+    Loader& loader, const std::vector<torch::Tensor>& inputs, void* stream) {
+  loader.run_with_lazy_cuda_graphs(inputs, stream);
+};
+
+template <typename Loader>
+std::vector<torch::Tensor>
+RunWithLazyCudaGraphs(
+    Loader& loader, const std::vector<torch::Tensor>& inputs, void* stream)
+{
+  if constexpr (HasRunWithLazyCudaGraphs<Loader>) {
+    return loader.run_with_lazy_cuda_graphs(inputs, stream);
+  } else {
+    (void)loader;
+    (void)inputs;
+    (void)stream;
+    THROW_TRITON_EXCEPTION(
+        TRITONSERVER_ERROR_UNSUPPORTED,
+        "CUDA graphs are enabled for this model, but this PyTorch build does "
+        "not provide AOT Inductor lazy CUDA graph support. PyTorch 2.16.0 or "
+        "later is required.");
+    return {};
+  }
+}
+}  // namespace
 
 static const std::string DELIMINATOR{"__"};
 
@@ -406,7 +434,15 @@ ModelInstanceState::Execute(
     DEBUG_TRACE_INFO(
         "calling Forward() for model instance \""
         << Name() << "\" with " << input_tensors.size() << " input tensors.");
-    model_outputs = model_loader_->get_runner()->run(input_tensors);
+    if (model_->CudaGraphsEnabled()) {
+      DEBUG_TRACE_INFO(
+          "Running model instance \"" << Name() << "\" with lazy CUDA graphs.");
+      model_outputs = RunWithLazyCudaGraphs(
+          *model_loader_, input_tensors,
+          reinterpret_cast<void*>(GetCudaStreamByInstanceKind()));
+    } else {
+      model_outputs = model_loader_->get_runner()->run(input_tensors);
+    }
     DEBUG_TRACE_INFO(
         "Forward() for model instance \"" << Name() << "\" returned "
                                           << model_outputs.size()
@@ -415,6 +451,21 @@ ModelInstanceState::Execute(
     for (auto& output_tensor : model_outputs) {
       output_tensors.push_back(output_tensor);
     }
+  }
+  catch (const triton::backend::pytorch::BackendException& exception) {
+    DEBUG_TRACE_ERROR(
+        "{ model_name: \"" << model_->Name()
+                           << "\""
+                              ", error: \""
+                           << exception.what() << "\" }");
+    SendErrorForResponses(
+        responses, response_count,
+        TRITONSERVER_ErrorNew(
+            exception.error_code(),
+            TOSTRING(
+                "Inductor model instance \""
+                << Name() << "\" execution failure: " << exception.what())
+                .c_str()));
   }
   catch (const std::exception& exception) {
     DEBUG_TRACE_ERROR(

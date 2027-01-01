@@ -1,5 +1,5 @@
 <!--
-# Copyright 2020-2026, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
+# Copyright 2020-2027, NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 #
 # Redistribution and use in source and binary forms, with or without
 # modification, are permitted provided that the following conditions
@@ -327,6 +327,70 @@ output: [
 > * `TYPE_STRING` (`torch.export` byte/string) inputs and outputs, including string sequence state and a `TYPE_STRING` `CONTROL_SEQUENCE_CORRID`. The AOT Inductor runtime is tensor-only and cannot carry string values.
 > * Batching of models with complex (nested `dict`/`tuple`/`list`) inputs or outputs; default batching currently targets models whose inputs and outputs are plain tensors.
 > * RHEL (manylinux) builds. AOT Inductor is not currently supported on RHEL.
+
+### CUDA Graphs
+
+CUDA graph execution requires PyTorch 2.16.0 or later and is disabled by default. To enable it, compile and package the model with `aot_inductor.cudagraphs=True`:
+
+```python
+torch._inductor.aoti_compile_and_package(
+    exported_model,
+    package_path="model.pt2",
+    inductor_configs={"aot_inductor.cudagraphs": True},
+)
+```
+
+and enable CUDA graphs in the model configuration:
+
+```proto
+optimization {
+  cuda {
+    graphs: true
+  }
+}
+```
+
+CUDA graphs are supported only for CUDA models running on `KIND_GPU` instances. Do not enable this option for CPU models or for `KIND_CPU` / `KIND_MODEL` instances.
+
+When enabled, the AOT Inductor runtime manages graphs lazily per model instance.
+The first call for a given input layout (dtype, shape, and stride) runs eagerly, the second captures a graph, and later calls replay it.
+Models that cannot be captured (for example, models with CPU operations, host synchronization, control flow, random operations, or input mutation) fail during compilation.
+If a capture fails at runtime, the request fails with an error and the layout is attempted again on a later call.
+CUDA graph capture also requires PyTorch's native CUDA caching allocator; under `PYTORCH_ALLOC_CONF=backend:cudaMallocAsync` (or the legacy `PYTORCH_CUDA_ALLOC_CONF`), every capture fails.
+
+By default, up to 8 graphs are captured per model instance. Additional input layouts run eagerly.
+`AOTI_RUNTIME_CUDA_GRAPH_MAX_GRAPHS` can be set in the Triton Server process environment before model load to change this limit, or to `0` to disable capture.
+The limit applies per model instance.
+This environment variable is the only runtime control for bounding the number of captured graphs (and therefore CUDA graph memory usage); there is no per-model VRAM or memory-pool size setting.
+
+Model warmup is recommended so graphs are captured before production traffic.
+Add a `model_warmup` sample with `count: 2` (or more) for each input layout that should be captured.
+Warmup runs for every model instance. For example:
+
+```proto
+model_warmup [
+  {
+    name: "warmup_batch_1"
+    batch_size: 1
+    count: 2
+    inputs {
+      key: "INPUT__0"
+      value {
+        data_type: TYPE_FP32
+        dims: [16]
+        zero_data: true
+      }
+    }
+  }
+]
+```
+
+Each distinct input layout is a separate graph candidate and consumes one graph slot when captured.
+For dynamic-shape models, warming up the intended layouts and setting `AOTI_RUNTIME_CUDA_GRAPH_MAX_GRAPHS` to the number of warmed layouts pre-captures those layouts and makes other dynamic shapes fall back to eager execution.
+
+> [!NOTE]
+> When `ENABLE_WEIGHT_SHARING` is also enabled, instances on the same GPU share one AOT Inductor model loader and CUDA graph manager, so the graph limit is shared and graph replays are serialized across those instances.
+> `optimization.cuda.graph_spec` is not supported by the `torch_aoti` backend and is ignored with a warning; graphs are captured automatically per input layout.
 
 ### Model Initialization Hook (`MODEL_INIT_LIBRARY`)
 
